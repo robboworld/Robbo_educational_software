@@ -14,6 +14,7 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+$Only = @($Only | ForEach-Object { $_ -split ',' } | ForEach-Object { $_.Trim() } | Where-Object { $_ })
 $InstallerVersion = '2026.12.09'
 $Root  = Split-Path -Parent $MyInvocation.MyCommand.Path
 $Files = Join-Path $Root 'files'
@@ -44,11 +45,19 @@ $C = @{
     PrinterSettings = 'Printer Settings'                   # модели и скриншоты настроек
 }
 
+# Папки проверяем по файлу внутри: пустая или обрезанная папка не должна проходить проверку
+$Markers = @{
+    Arduino105Dir = 'lib\pde.jar'; ProcessingDir = 'lib\pde.jar'; ArduinoCerts = 'sert1.cer'
+    MiniProfiles = 'printer\Robbo 3d MINI.ini'; QFabProfiles = 'printer\ROBBO_QFAB_LEFT_NF.ini'
+    Slic3rSettings = 'slic3r.ini'; PrinterSettings = 'ROBBO_3D-PRINTER_MINI_Slic3r_config_bundle.ini'
+}
+
 function Test-Bundle {
     $missing = 0
     $keys = foreach ($k in $Steps.Keys) { if (-not $Only -or $Only -contains $k) { $Steps[$k].Need } }
     foreach ($k in $keys | Sort-Object -Unique) {
         $p = Join-Path $Files $C[$k]
+        if ($Markers.ContainsKey($k)) { $p = Join-Path $p $Markers[$k] }
         if (Test-Path -LiteralPath $p) { Write-Host "  есть:  $($C[$k])" }
         else { Write-Host "  НЕТ:   $($C[$k])" -ForegroundColor Red; $missing++ }
     }
@@ -96,8 +105,11 @@ $Steps = [ordered]@{
     Inkscape = @{ Need = @('Inkscape','GcodetoolsRobbo'); Title = 'Inkscape 1.4.4 + «Инструменты Gcode» (лазер Q-Fab)'; Do = {
         Run 'msiexec.exe' @('/i', "`"$(F $C.Inkscape)`"", '/qn', '/norestart', 'ALLUSERS=1')
         # Наше расширение встаёт на место штатного Gcodetools (те же id)
-        $ext = Join-Path $env:ProgramFiles 'Inkscape\share\inkscape\extensions\other\gcodetools'
-        if (-not (Test-Path $ext)) { throw "не найдена папка Gcodetools в Inkscape: $ext" }
+        $extRoot = Join-Path $env:ProgramFiles 'Inkscape\share\inkscape\extensions'
+        $found = Get-ChildItem $extRoot -Recurse -Filter gcodetools.py -ErrorAction SilentlyContinue | Select-Object -First 1
+        $ext = if ($found) { $found.DirectoryName } else { Join-Path $extRoot 'other\gcodetools' }
+        New-Item -ItemType Directory -Force -Path $ext | Out-Null
+        Write-Host "  папка расширения: $ext"
         $tmp = Join-Path $env:TEMP 'robbo-gcodetools'
         if (Test-Path $tmp) { Remove-Item $tmp -Recurse -Force }
         Expand-Archive -LiteralPath (F $C.GcodetoolsRobbo) -DestinationPath $tmp
@@ -113,10 +125,12 @@ $Steps = [ordered]@{
 
     Mini = @{ Need = @('RepetierHost','Slic3rSettings','MiniProfiles','PrinterSettings'); Title = 'Repetier-Host + Slic3r для принтера Мини'; Do = {
         Run (F $C.RepetierHost) @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/SP-', '/LANG=russian')
-        $slic3r = Join-Path ([Environment]::GetFolderPath('ApplicationData')) 'Slic3r'
-        New-Item -ItemType Directory -Force -Path $slic3r | Out-Null
-        Copy-Item (Join-Path (F $C.Slic3rSettings) '*') $slic3r -Recurse -Force
-        Copy-Presets (F $C.MiniProfiles) $slic3r
+        foreach ($r in Roaming-Dirs) {
+            $slic3r = Join-Path $r 'Slic3r'
+            New-Item -ItemType Directory -Force -Path $slic3r | Out-Null
+            Copy-Item (Join-Path (F $C.Slic3rSettings) '*') $slic3r -Recurse -Force
+            Copy-Presets (F $C.MiniProfiles) $slic3r
+        }
         Copy-Folder (F $C.PrinterSettings) (Join-Path $PublicDesktop 'Printer Settings') } }
 
     QFab = @{ Need = @('PrusaSlicerZip','QFabProfiles','PrinterSettings'); Title = 'PrusaSlicer 2.9.6 для принтера Q-Fab'; Do = {
@@ -126,9 +140,12 @@ $Steps = [ordered]@{
         if (-not (Test-Path (Join-Path $d 'prusa-slicer.exe'))) { throw "нет prusa-slicer.exe в $d" }
         Shortcut 'PrusaSlicer 2.9.6' (Join-Path $d 'prusa-slicer.exe')
         # Пресеты Q-Fab сразу в настройки, вместо «Файл -> Импорт»
-        Copy-Presets (F $C.QFabProfiles) (Join-Path ([Environment]::GetFolderPath('ApplicationData')) 'PrusaSlicer')
+        foreach ($r in Roaming-Dirs) { Copy-Presets (F $C.QFabProfiles) (Join-Path $r 'PrusaSlicer') }
         Copy-Folder (F $C.PrinterSettings) (Join-Path $PublicDesktop 'Printer Settings') } }
 }
+
+$unknown = $Only | Where-Object { -not $Steps.Contains($_) }
+if ($unknown) { Write-Host "Нет таких шагов: $($unknown -join ', '). Есть: $($Steps.Keys -join ', ')"; exit 2 }
 
 if ($Check) { if (Test-Bundle) { exit 0 } else { exit 1 } }
 
@@ -147,13 +164,24 @@ Write-Host "Пользователь: $env:USERNAME"
 
 if (-not (Test-Bundle)) { Stop-Transcript | Out-Null; exit 1 }
 New-Item -ItemType Directory -Force -Path $Dest, $CommonPrograms | Out-Null
+# Если архив скачан из интернета, у файлов метка зоны, и каждый установщик
+# останавливается на предупреждении безопасности. Снимаем метку заранее.
+Get-ChildItem -LiteralPath $Root -Recurse -File | Unblock-File -ErrorAction SilentlyContinue
 
 # --- Вспомогательные функции --------------------------------------------------
 function F([string]$name) { Join-Path $Files $name }
 
-function Run([string]$exe, [string[]]$arguments, [int[]]$okCodes = @(0, 3010)) {
+function Run([string]$exe, [string[]]$arguments, [int[]]$okCodes = @(0, 1641, 3010)) {
     Write-Host "  запуск: $(Split-Path -Leaf $exe) $($arguments -join ' ')"
-    $p = Start-Process -FilePath $exe -ArgumentList $arguments -Wait -PassThru
+    # 1618 — идёт другая установка (часто Windows Update на новом ноутбуке): ждём и повторяем
+    for ($try = 1; $try -le 10; $try++) {
+        $p = Start-Process -FilePath $exe -ArgumentList $arguments -PassThru
+        $null = $p.Handle            # без этого в PowerShell 5.1 ExitCode может быть пустым
+        $p.WaitForExit()
+        if ($p.ExitCode -ne 1618) { break }
+        Write-Host '  идёт другая установка Windows, жду минуту и повторяю…'
+        Start-Sleep -Seconds 60
+    }
     if ($okCodes -notcontains $p.ExitCode) { throw "код выхода $($p.ExitCode)" }
 }
 
@@ -163,10 +191,11 @@ function Run([string]$exe, [string[]]$arguments, [int[]]$okCodes = @(0, 3010)) {
 function Run-ClosingZadig([string]$exe, [string[]]$arguments) {
     Write-Host "  запуск: $(Split-Path -Leaf $exe) $($arguments -join ' ')"
     $p = Start-Process -FilePath $exe -ArgumentList $arguments -PassThru
+    $null = $p.Handle
     while (-not $p.HasExited) {
         Get-Process -Name zadig* -ErrorAction SilentlyContinue | ForEach-Object {
             Write-Host '  закрываю Zadig (драйвер Crazyradio ставится позже из меню Пуск)'
-            $_ | Stop-Process -Force
+            $_ | Stop-Process -Force -ErrorAction SilentlyContinue
         }
         Start-Sleep -Seconds 2
     }
@@ -182,6 +211,12 @@ function Shortcut([string]$name, [string]$target, [string]$icon = $target, [stri
         $lnk.IconLocation = $icon
         $lnk.Save()
     }
+}
+
+# Папки AppData\Roaming: текущего пользователя и профиля по умолчанию — чтобы настройки
+# получили и учётные записи, созданные после установки (например, ученические).
+function Roaming-Dirs {
+    @([Environment]::GetFolderPath('ApplicationData'), (Join-Path $env:SystemDrive 'Users\Default\AppData\Roaming'))
 }
 
 function Copy-Presets([string]$src, [string]$dst) {

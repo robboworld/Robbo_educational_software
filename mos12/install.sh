@@ -42,8 +42,10 @@ CHECK_ONLY=0
 ONLY=""
 while [ $# -gt 0 ]; do
     case "$1" in
-        --user)  TARGET_USER="${2:-}"; shift 2 ;;
-        --only)  ONLY="${2:-}"; shift 2 ;;
+        --user|--only)
+            [ $# -ge 2 ] || { echo "Для $1 нужно значение (см. --help)"; exit 2; }
+            if [ "$1" = "--user" ]; then TARGET_USER="$2"; else ONLY="$2"; fi
+            shift 2 ;;
         --check) CHECK_ONLY=1; shift ;;
         --list)  for s in "${STEPS[@]}"; do IFS='|' read -r k t _ <<<"$s"; printf '  %-11s %s\n' "$k" "$t"; done; exit 0 ;;
         -h|--help) sed -n '2,13p' "$0"; exit 0 ;;
@@ -116,8 +118,13 @@ fi
 
 USER_GROUP="$(id -gn "$TARGET_USER")"
 USER_HOME="$(getent passwd "$TARGET_USER" | cut -d: -f6)"
-USER_DESKTOP="$(sudo -u "$TARGET_USER" xdg-user-dir DESKTOP 2>/dev/null || true)"
-if [ -z "$USER_DESKTOP" ] || [ "$USER_DESKTOP" = "$USER_HOME" ]; then
+USER_DESKTOP=""
+if [ -f "$USER_HOME/.config/user-dirs.dirs" ]; then
+    USER_DESKTOP="$(sed -n 's/^XDG_DESKTOP_DIR="\(.*\)"$/\1/p' "$USER_HOME/.config/user-dirs.dirs" | sed "s|\$HOME|$USER_HOME|")"
+fi
+[ -z "$USER_DESKTOP" ] && USER_DESKTOP="$(sudo -u "$TARGET_USER" -H xdg-user-dir DESKTOP 2>/dev/null || true)"
+if [ -z "$USER_DESKTOP" ] || [ "$USER_DESKTOP" = "$USER_HOME" ] || [ ! -d "$USER_DESKTOP" ]; then
+    USER_DESKTOP=
     for d in "Рабочий стол" "Desktop"; do
         [ -d "$USER_HOME/$d" ] && USER_DESKTOP="$USER_HOME/$d" && break
     done
@@ -136,13 +143,19 @@ LOG_FILE="$BUNDLE_DIR/install.log"
     echo
 } > "$LOG_FILE"
 exec > >(tee -a "$LOG_FILE") 2>&1
+TEE_PID=$!
+finish() {   # finish КОД — выйти, дождавшись записи журнала
+    exec >&- 2>&-
+    wait "$TEE_PID" 2>/dev/null
+    exit "$1"
+}
 
 if ! grep -qiE 'rosa|mos' /etc/os-release 2>/dev/null || ! command -v dnf >/dev/null; then
     echo "ВНИМАНИЕ: это не МОС/ROSA с dnf. Скрипт рассчитан на МОС 12."
 fi
 
 echo "Проверяю дистрибутив…"
-check_bundle || exit 1
+check_bundle || finish 1
 
 # ---------------------------------------------------------------------------
 # Вспомогательные функции
@@ -211,6 +224,7 @@ printer_settings_folder() {
     mkdir -p "$dst"
     cp -rf "$FILES_DIR/$PRINTER_SETTINGS_DIR/." "$dst/"
     chown -R "$TARGET_USER:$USER_GROUP" "$dst"
+    chmod -R u+rwX,go-w "$dst"
 }
 
 # ---------------------------------------------------------------------------
@@ -240,7 +254,7 @@ do_robbo_junior() {
 do_freecad()  { dnf_install freecad  && menu_shortcut freecad.desktop org.freecad.FreeCAD.desktop; }
 do_kicad()    { dnf_install kicad    && menu_shortcut org.kicad.kicad.desktop kicad.desktop; }
 do_gcompris() { dnf_install gcompris && menu_shortcut org.kde.gcompris.desktop; }
-do_arduino()  { dnf_install arduino  && menu_shortcut cc.arduino.arduinoide.desktop; }
+do_arduino()  { dnf_install arduino  && menu_shortcut cc.arduino.arduinoide.desktop arduino.desktop arduino-arduinoide.desktop; }
 
 do_inkscape() {
     dnf_install inkscape $DNF_PACKAGES_GCODETOOLS || return 1
@@ -265,14 +279,16 @@ do_rrr1() {   # Arduino IDE 1.0.5 + ArduBlock, Processing 3.5.4
     chmod -R a+rX /opt/arduino-1.0.5 /opt/processing-3.5.4
 
     mkdir -p /opt/arduino-1.0.5/tools/ArduBlockTool/tool
-    cp -f "$FILES_DIR/$ARDUBLOCK_JAR" /opt/arduino-1.0.5/tools/ArduBlockTool/tool/
+    cp -f "$FILES_DIR/$ARDUBLOCK_JAR" /opt/arduino-1.0.5/tools/ArduBlockTool/tool/ || return 1
     chmod 644 /opt/arduino-1.0.5/tools/ArduBlockTool/tool/*.jar
 
+    # Arduino 1.0.5 и ArduBlock работают только на Java 8 — закрепляем её в ярлыке
     write_desktop robbo-arduino-1.0.5.desktop "Arduino 1.0.5 + ArduBlock" \
-        /opt/arduino-1.0.5/arduino /opt/arduino-1.0.5/lib/icons/256x256/apps/arduino.png
+        "env PATH=/usr/lib/jvm/jre-1.8.0/bin:/usr/bin:/bin /opt/arduino-1.0.5/arduino" \
+        /opt/arduino-1.0.5/lib/icons/256x256/apps/arduino.png
     write_desktop robbo-processing.desktop "Processing 3.5.4" \
         /opt/processing-3.5.4/processing /opt/processing-3.5.4/lib/icons/pde-256.png
-    desktop_shortcut /usr/share/applications/robbo-arduino-1.0.5.desktop
+    desktop_shortcut /usr/share/applications/robbo-arduino-1.0.5.desktop || return 1
     desktop_shortcut /usr/share/applications/robbo-processing.desktop
 }
 
@@ -288,6 +304,9 @@ do_mini() {
     find "$rh" -name '._*' -delete; find "$rh" -name '.DS_Store' -delete; rm -f "$rh"/mono_crash.*.json
     cp -f "$rh/plugins/CuraEngine/CuraEngine64" "$rh/plugins/CuraEngine/CuraEngine"
     tar -xjf "$FILES_DIR/$SLIC3R_ARCHIVE" -C "$rh" || return 1      # -> /opt/RepetierHost/Slic3r/Slic3r
+    # Скрипт запуска Slic3r 1.3.0 находит свою папку только при запуске из неё самой
+    # (readlink без -f) — тогда Repetier-Host не может вызвать слайсер.
+    sed -i 's|^BIN=$(readlink "$0")|BIN=$(readlink -f "$0")|' "$rh/Slic3r/Slic3r"
     printf '#!/bin/sh\ncd %s\nexec mono RepetierHost.exe -home %s "$@"\n' "$rh" "$rh" > "$rh/repetierHost"
     chown -R root:root "$rh"
     chmod -R a+rX "$rh"
@@ -319,6 +338,7 @@ do_mini() {
             -u "/values/value[@name='currentPrinter']" -v "robbo_mini" "$reg"
     fi
     chown -R "$TARGET_USER:$USER_GROUP" "$h/.mono" "$h/.Slic3r" "$h/.local"
+    chmod -R u+rwX,go-w "$h/.mono" "$h/.Slic3r" "$workdir"
     printer_settings_folder
 }
 
@@ -361,7 +381,7 @@ run_step() {   # run_step "Название" функция
 run_step "Проверка репозиториев МОС" do_repo_check
 if [ ${#FAIL_LIST[@]} -gt 0 ]; then
     echo "Нет доступа к репозиториям МОС. Проверьте интернет и запустите скрипт ещё раз."
-    exit 1
+    finish 1
 fi
 for s in "${STEPS[@]}"; do
     IFS='|' read -r key title func _ <<<"$s"
@@ -379,9 +399,9 @@ echo "Журнал: $LOG_FILE"
 if [ ${#FAIL_LIST[@]} -eq 0 ]; then
     echo "Всё установлено. Перезагрузите компьютер — после этого заработает"
     echo "подключение роботов, Arduino и принтеров по USB."
-    exit 0
+    finish 0
 else
     echo "Часть программ не установилась. Запустите скрипт ещё раз; если ошибка"
     echo "повторится — пришлите файл install.log в отдел ПО ROBBO."
-    exit 1
+    finish 1
 fi

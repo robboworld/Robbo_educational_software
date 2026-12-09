@@ -1,0 +1,24 @@
+<Configuration>
+  <MemoryInMB>8192</MemoryInMB>
+  <Networking>Disable</Networking>
+  <MappedFolders>
+    <MappedFolder>
+      <HostFolder>A:\Development\ROBBO\_dl\bundle\ROBBO_Windows</HostFolder>
+      <SandboxFolder>C:\bundle</SandboxFolder>
+      <ReadOnly>true</ReadOnly>
+    </MappedFolder>
+    <MappedFolder>
+      <HostFolder>A:\Development\ROBBO\Robbo_educational_software\tests\windows-sandbox</HostFolder>
+      <SandboxFolder>C:\test</SandboxFolder>
+      <ReadOnly>true</ReadOnly>
+    </MappedFolder>
+    <MappedFolder>
+      <HostFolder>A:\Development\ROBBO\_dl\tests-out</HostFolder>
+      <SandboxFolder>C:\out</SandboxFolder>
+      <ReadOnly>false</ReadOnly>
+    </MappedFolder>
+  </MappedFolders>
+  <LogonCommand>
+    <Command>powershell.exe -NoProfile -ExecutionPolicy Bypass -File C:\test\run-test.ps1</Command>
+  </LogonCommand>
+</Configuration>
