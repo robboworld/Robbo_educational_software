@@ -10,7 +10,8 @@
 
 param(
     [switch]$Check,
-    [string[]]$Only
+    [string[]]$Only,
+    [string]$LogPath        # по умолчанию install.log рядом со скриптом
 )
 
 $ErrorActionPreference = 'Stop'
@@ -72,10 +73,10 @@ function Test-Bundle {
 # --- Шаги установки ---------------------------------------------------------
 $Steps = [ordered]@{
     RobboScratch = @{ Need = @('RobboScratch'); Title = 'Robbo Scratch (с драйверами)'; Do = {
-        Run-ClosingZadig (F $C.RobboScratch) @('/S') } }
+        Run-Unattended (F $C.RobboScratch) @('/S') 'Robbo Scratch' } }
 
     RobboJunior = @{ Need = @('RobboJunior'); Title = 'Robbo Junior'; Do = {
-        Run (F $C.RobboJunior) @('/S') } }
+        Run-Unattended (F $C.RobboJunior) @('/S') 'Robbo Junior' } }
 
     Arduino = @{ Need = @('Arduino','ArduinoCerts'); Title = 'Arduino IDE 1.8.19'; Do = {
         # Доверяем издателям драйверов, иначе Windows спрашивает про каждый драйвер
@@ -118,13 +119,15 @@ $Steps = [ordered]@{
         Remove-Item $tmp -Recurse -Force } }
 
     GCompris = @{ Need = @('GCompris'); Title = 'GCompris 26.2'; Do = {
-        Run (F $C.GCompris) @('/S') } }
+        Run (F $C.GCompris) @('/S')
+        Shortcut 'GCompris' (Find-Exe 'GCompris*' 'gcompris*.exe') } }
 
     VSCode = @{ Need = @('VSCode'); Title = 'Visual Studio Code'; Do = {
         Run (F $C.VSCode) @('/VERYSILENT', '/NORESTART', '/SUPPRESSMSGBOXES', '/MERGETASKS=!runcode,desktopicon,addtopath') } }
 
     Mini = @{ Need = @('RepetierHost','Slic3rSettings','MiniProfiles','PrinterSettings'); Title = 'Repetier-Host + Slic3r для принтера Мини'; Do = {
         Run (F $C.RepetierHost) @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/SP-', '/LANG=russian')
+        Shortcut 'Repetier-Host' (Find-Exe 'Repetier*' 'RepetierHost.exe')
         foreach ($r in Roaming-Dirs) {
             $slic3r = Join-Path $r 'Slic3r'
             New-Item -ItemType Directory -Force -Path $slic3r | Out-Null
@@ -155,7 +158,9 @@ $isAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIden
 if (-not $isAdmin) { Write-Host 'Нужны права администратора. Запустите «Установить.cmd».'; exit 1 }
 if (-not [Environment]::Is64BitOperatingSystem) { Write-Host 'Нужна 64-битная Windows.'; exit 1 }
 
-$Log = Join-Path $Root 'install.log'
+$Log = if ($LogPath) { $LogPath } else { Join-Path $Root 'install.log' }
+# Комплект может лежать на флешке только для чтения — тогда журнал во временную папку
+try { [IO.File]::AppendAllText($Log, '') } catch { $Log = Join-Path $env:TEMP 'robbo-install.log' }
 Start-Transcript -Path $Log -Force | Out-Null
 Write-Host "=== Установка ПО ROBBO для Windows, версия установщика $InstallerVersion ==="
 Write-Host "Начало: $(Get-Date -Format 'dd.MM.yyyy HH:mm:ss')"
@@ -185,17 +190,67 @@ function Run([string]$exe, [string[]]$arguments, [int[]]$okCodes = @(0, 1641, 30
     if ($okCodes -notcontains $p.ExitCode) { throw "код выхода $($p.ExitCode)" }
 }
 
-# Установщик Robbo Scratch даже в тихом режиме открывает Zadig (драйвер донгла
-# Crazyradio) и ждёт его закрытия. Закрываем Zadig сами; ярлык «Установить драйвер
-# Crazyradio» остаётся в меню Пуск -> Robbo.
-function Run-ClosingZadig([string]$exe, [string[]]$arguments) {
+Add-Type @"
+using System; using System.Text; using System.Collections.Generic; using System.Runtime.InteropServices;
+public static class RobboWin {
+    delegate bool EnumProc(IntPtr h, IntPtr p);
+    [DllImport("user32.dll")] static extern bool EnumWindows(EnumProc f, IntPtr p);
+    [DllImport("user32.dll")] static extern bool EnumChildWindows(IntPtr h, EnumProc f, IntPtr p);
+    [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
+    [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h);
+    [DllImport("user32.dll", CharSet=CharSet.Unicode)] static extern int GetClassName(IntPtr h, StringBuilder s, int n);
+    [DllImport("user32.dll", CharSet=CharSet.Unicode)] static extern int GetWindowText(IntPtr h, StringBuilder s, int n);
+    [DllImport("user32.dll")] public static extern IntPtr SendMessage(IntPtr h, uint m, IntPtr w, IntPtr l);
+    [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr h, uint m, IntPtr w, IntPtr l);
+    // Закрыть окно сообщения: нажать первую кнопку (OK), иначе WM_CLOSE
+    public static void Dismiss(IntPtr dlg) {
+        IntPtr btn = IntPtr.Zero;
+        EnumChildWindows(dlg, (c, q) => { if (Cls(c) == "Button") { btn = c; return false; } return true; }, IntPtr.Zero);
+        if (btn != IntPtr.Zero) PostMessage(btn, 0x00F5, IntPtr.Zero, IntPtr.Zero);   // BM_CLICK
+        else PostMessage(dlg, 0x0010, IntPtr.Zero, IntPtr.Zero);                      // WM_CLOSE
+    }
+    static string Cls(IntPtr h) { var s = new StringBuilder(256); GetClassName(h, s, 256); return s.ToString(); }
+    static string Txt(IntPtr h) { var s = new StringBuilder(2048); GetWindowText(h, s, 2048); return s.ToString(); }
+    // Видимые диалоги (#32770) процесса: дескриптор и весь текст
+    public static List<KeyValuePair<IntPtr,string>> Dialogs(uint pid) {
+        var r = new List<KeyValuePair<IntPtr,string>>();
+        EnumWindows((h, p) => {
+            uint wp; GetWindowThreadProcessId(h, out wp);
+            if (wp == pid && IsWindowVisible(h) && Cls(h) == "#32770") {
+                var t = new StringBuilder(Txt(h));
+                EnumChildWindows(h, (c, q) => { if (Cls(c) == "Static") { var x = Txt(c); if (x.Length > 0) t.Append(" | ").Append(x); } return true; }, IntPtr.Zero);
+                r.Add(new KeyValuePair<IntPtr,string>(h, t.ToString()));
+            }
+            return true; }, IntPtr.Zero);
+        return r;
+    }
+}
+"@
+
+$Warnings = New-Object System.Collections.Generic.List[string]
+
+# Наши установщики (NSIS) в тихом режиме всё равно открывают окна и ждут человека:
+# Robbo Scratch — Zadig (драйвер донгла Crazyradio), а при сбое драйверов и Robbo
+# Scratch, и Robbo Junior — сообщение «Не все драйверы установлены». Zadig закрываем
+# (ярлык остаётся в Пуск -> Robbo), текст сообщений пишем в журнал и в итог, окно
+# закрываем кнопкой OK — установка идёт дальше.
+function Run-Unattended([string]$exe, [string[]]$arguments, [string]$title) {
     Write-Host "  запуск: $(Split-Path -Leaf $exe) $($arguments -join ' ')"
     $p = Start-Process -FilePath $exe -ArgumentList $arguments -PassThru
     $null = $p.Handle
+    $seen = @{}
     while (-not $p.HasExited) {
         Get-Process -Name zadig* -ErrorAction SilentlyContinue | ForEach-Object {
             Write-Host '  закрываю Zadig (драйвер Crazyradio ставится позже из меню Пуск)'
             $_ | Stop-Process -Force -ErrorAction SilentlyContinue
+        }
+        foreach ($d in [RobboWin]::Dialogs([uint32]$p.Id)) {
+            if (-not $seen.ContainsKey($d.Key)) {
+                $seen[$d.Key] = 1
+                Write-Host "  сообщение установщика: $($d.Value)" -ForegroundColor Yellow
+                $Warnings.Add("${title}: $($d.Value)")
+            }
+            [RobboWin]::Dismiss($d.Key)
         }
         Start-Sleep -Seconds 2
     }
@@ -229,6 +284,19 @@ function Copy-Presets([string]$src, [string]$dst) {
     }
 }
 
+# Найти установленную программу: тихие установщики GCompris и Repetier-Host
+# не кладут ярлык на рабочий стол — создаём его сами
+function Find-Exe([string]$dirPattern, [string]$exe) {
+    foreach ($root in @($env:ProgramFiles, ${env:ProgramFiles(x86)})) {
+        if (-not $root) { continue }
+        $hit = Get-ChildItem $root -Directory -Filter $dirPattern -ErrorAction SilentlyContinue |
+            ForEach-Object { Get-ChildItem $_.FullName -Recurse -Filter $exe -File -ErrorAction SilentlyContinue } |
+            Select-Object -First 1
+        if ($hit) { return $hit.FullName }
+    }
+    throw "не найден $exe после установки"
+}
+
 function Copy-Folder([string]$src, [string]$dst) {
     if (Test-Path -LiteralPath $dst) { Remove-Item -LiteralPath $dst -Recurse -Force }
     Copy-Item -LiteralPath $src -Destination $dst -Recurse -Force
@@ -256,6 +324,7 @@ Write-Host ('=' * 66)
 Write-Host "ИТОГ ($(Get-Date -Format 'dd.MM.yyyy HH:mm'))"
 $ok   | ForEach-Object { Write-Host "  [ OK ]   $_" -ForegroundColor Green }
 $fail | ForEach-Object { Write-Host "  [ОШИБКА] $_" -ForegroundColor Red }
+$Warnings | ForEach-Object { Write-Host "  [ВНИМАНИЕ] $_" -ForegroundColor Yellow }
 Write-Host "Журнал: $Log"
 if ($fail.Count -eq 0) {
     Write-Host 'Всё установлено. Перезагрузите компьютер.'
