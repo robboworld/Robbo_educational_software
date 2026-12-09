@@ -2,9 +2,11 @@
 # Установка учебного ПО ROBBO на МОС 12 (ROSA 2021.1, dnf).
 #
 # Запуск из каталога дистрибутива:
-#   sudo bash install.sh              — установить всё для пользователя, вызвавшего sudo
-#   sudo bash install.sh --user NAME  — установить для другого пользователя (из-под root)
-#   bash install.sh --check           — только проверить комплектность дистрибутива
+#   sudo bash install.sh                  — установить всё для пользователя, вызвавшего sudo
+#   sudo bash install.sh --only mini      — только выбранные шаги (через запятую, см. --list)
+#   sudo bash install.sh --user NAME      — установить для другого пользователя (из-под root)
+#   bash install.sh --check [--only ...]  — только проверить комплектность дистрибутива
+#   bash install.sh --list                — список шагов
 #
 # Скрипт не останавливается на первой ошибке: каждая программа ставится отдельно,
 # в конце печатается отчёт. Полный журнал — install.log рядом со скриптом.
@@ -18,37 +20,68 @@ INSTALLER_VERSION="2026.12.09"
 # shellcheck source=components.conf
 source "$BUNDLE_DIR/components.conf"
 
+# ---------------------------------------------------------------------------
+# Шаги: ключ | название | функция | нужные файлы из files/
+# ---------------------------------------------------------------------------
+STEPS=(
+    "base|Базовые пакеты и доступ к портам|do_base|"
+    "scratch|Robbo Scratch|do_robbo_scratch|$ROBBO_SCRATCH_RPM"
+    "junior|Robbo Junior|do_robbo_junior|$ROBBO_JUNIOR_RPM"
+    "arduino|Arduino IDE 1.8.19|do_arduino|"
+    "arduino105|Arduino 1.0.5 + ArduBlock, Processing 3.5.4|do_rrr1|$RRR1_ARCHIVE;$ARDUBLOCK_JAR"
+    "freecad|FreeCAD|do_freecad|"
+    "kicad|KiCad|do_kicad|"
+    "inkscape|Inkscape + «Инструменты Gcode» (лазер Q-Fab)|do_inkscape|$GCODETOOLS_ROBBO_ZIP"
+    "gcompris|GCompris|do_gcompris|"
+    "mini|Repetier-Host + Slic3r для принтера Мини|do_mini|$REPETIERHOST_ARCHIVE;$SLIC3R_ARCHIVE;$SLIC3R_LOCAL_ARCHIVE;$REPETIERHOST_DOTFILES_MONO;$REPETIERHOST_DOTFILES_SLIC3R;$SLIC3R_MINI_PROFILES;$PRINTER_SETTINGS_DIR"
+    "qfab|PrusaSlicer для принтера Q-Fab|do_qfab|$PRUSASLICER_QFAB_PROFILES;$PRINTER_SETTINGS_DIR"
+)
+
 TARGET_USER=""
 CHECK_ONLY=0
+ONLY=""
 while [ $# -gt 0 ]; do
     case "$1" in
-        --user) TARGET_USER="${2:-}"; shift 2 ;;
+        --user)  TARGET_USER="${2:-}"; shift 2 ;;
+        --only)  ONLY="${2:-}"; shift 2 ;;
         --check) CHECK_ONLY=1; shift ;;
-        -h|--help) sed -n '2,11p' "$0"; exit 0 ;;
+        --list)  for s in "${STEPS[@]}"; do IFS='|' read -r k t _ <<<"$s"; printf '  %-11s %s\n' "$k" "$t"; done; exit 0 ;;
+        -h|--help) sed -n '2,13p' "$0"; exit 0 ;;
         *) echo "Неизвестный параметр: $1"; exit 2 ;;
     esac
 done
 
+selected() {   # selected KEY — входит ли шаг в --only (base всегда входит)
+    [ -z "$ONLY" ] || [ "$1" = "base" ] || [[ ",$ONLY," == *",$1,"* ]]
+}
+
+if [ -n "$ONLY" ]; then
+    for k in ${ONLY//,/ }; do
+        printf '%s\n' "${STEPS[@]}" | cut -d'|' -f1 | grep -qx "$k" || { echo "Нет такого шага: $k (см. --list)"; exit 2; }
+    done
+fi
+
 # ---------------------------------------------------------------------------
 # Проверка комплектности
 # ---------------------------------------------------------------------------
-REQUIRED_FILES=(
-    "$ROBBO_SCRATCH_RPM" "$ROBBO_JUNIOR_RPM"
-    "$RRR1_ARCHIVE" "$ARDUBLOCK_JAR" "$UNITY_HUB_APPIMAGE" "$GCODETOOLS_ARCHIVE"
-    "$REPETIERHOST_ARCHIVE" "$REPETIERHOST_DOTFILES_SLIC3RPE" "$REPETIERHOST_DOTFILES_SLIC3R"
-    "$REPETIERHOST_DOTFILES_MONO" "$SLIC3R_ARCHIVE" "$PRUSASLICER_ARCHIVE" "$SLIC3R_LOCAL_ARCHIVE"
-    "$PRINTER_SETTINGS_ARCHIVE" "$PRUSASLICER_CONFIG_BUNDLE_DIR" "$SLIC3R_CONFIG_BUNDLE_DIR"
-)
-
 check_bundle() {
-    local missing=0 f
-    for f in "${REQUIRED_FILES[@]}"; do
-        if [ -e "$FILES_DIR/$f" ]; then
-            echo "  есть:  $f"
-        else
-            echo "  НЕТ:   $f"
-            missing=$((missing + 1))
-        fi
+    local missing=0 s k files f
+    declare -A seen=()
+    for s in "${STEPS[@]}"; do
+        IFS='|' read -r k _ _ files <<<"$s"
+        selected "$k" || continue
+        IFS=';' read -ra list <<<"$files"
+        for f in "${list[@]}"; do
+            [ -z "$f" ] && continue
+            [ -n "${seen[$f]:-}" ] && continue
+            seen[$f]=1
+            if [ -e "$FILES_DIR/$f" ]; then
+                echo "  есть:  $f"
+            else
+                echo "  НЕТ:   $f"
+                missing=$((missing + 1))
+            fi
+        done
     done
     if [ "$missing" -gt 0 ]; then
         echo "Не хватает файлов: $missing. Скачайте дистрибутив заново и распакуйте целиком."
@@ -97,6 +130,7 @@ LOG_FILE="$BUNDLE_DIR/install.log"
     echo "=== Установка ПО ROBBO для МОС 12, версия установщика $INSTALLER_VERSION ==="
     echo "Начало: $(date '+%d.%m.%Y %H:%M:%S')"
     echo "Пользователь: $TARGET_USER, домашний каталог: $USER_HOME, рабочий стол: $USER_DESKTOP"
+    echo "Шаги: ${ONLY:-все}"
     grep -E '^(NAME|VERSION)=' /etc/os-release 2>/dev/null
     uname -r
     echo
@@ -113,26 +147,12 @@ check_bundle || exit 1
 # ---------------------------------------------------------------------------
 # Вспомогательные функции
 # ---------------------------------------------------------------------------
-OK_LIST=()
-FAIL_LIST=()
-
-step() {   # step "Название" функция
-    local title="$1"; shift
-    echo
-    echo "=================================================================="
-    echo ">>> $title"
-    echo "=================================================================="
-    if "$@"; then
-        OK_LIST+=("$title")
-        echo "<<< $title — готово"
-    else
-        FAIL_LIST+=("$title")
-        echo "<<< $title — ОШИБКА (подробности выше)"
-    fi
-}
-
 dnf_install() {
     dnf -y install "$@"
+}
+
+as_user() {
+    sudo -u "$TARGET_USER" -H "$@"
 }
 
 # Ярлык на рабочий стол пользователя. В KDE ярлык запускается без вопросов,
@@ -148,12 +168,14 @@ desktop_shortcut() {   # desktop_shortcut /путь/к/файлу.desktop
 
 # Первый найденный .desktop из меню по списку имён
 menu_shortcut() {
-    local name
+    local name dir
     for name in "$@"; do
-        if [ -f "/usr/share/applications/$name" ]; then
-            desktop_shortcut "/usr/share/applications/$name"
-            return $?
-        fi
+        for dir in /usr/share/applications /var/lib/flatpak/exports/share/applications; do
+            if [ -f "$dir/$name" ]; then
+                desktop_shortcut "$dir/$name"
+                return $?
+            fi
+        done
     done
     echo "не найден ярлык в меню: $*"
     return 1
@@ -172,6 +194,25 @@ EOF
     chmod 644 "/usr/share/applications/$1"
 }
 
+# Пресеты слайсера: копируем print/, filament/, printer/ в папку настроек,
+# чужие пресеты пользователя не трогаем.
+copy_presets() {   # copy_presets ИСТОЧНИК ПАПКА_НАСТРОЕК
+    local src="$1" dst="$2" t
+    for t in print filament printer; do
+        [ -d "$src/$t" ] || continue
+        mkdir -p "$dst/$t"
+        cp -f "$src/$t"/*.ini "$dst/$t/"
+    done
+}
+
+# Папка «Printer Settings» на рабочий стол (общая для Мини и Q-Fab)
+printer_settings_folder() {
+    local dst="$USER_DESKTOP/$PRINTER_SETTINGS_DIR"
+    mkdir -p "$dst"
+    cp -rf "$FILES_DIR/$PRINTER_SETTINGS_DIR/." "$dst/"
+    chown -R "$TARGET_USER:$USER_GROUP" "$dst"
+}
+
 # ---------------------------------------------------------------------------
 # Шаги установки
 # ---------------------------------------------------------------------------
@@ -182,7 +223,7 @@ do_repo_check() {
 
 do_base() {
     dnf_install $DNF_PACKAGES_BASE || return 1
-    # Доступ к последовательным портам (роботы, Arduino, принтер)
+    # Доступ к последовательным портам (роботы, Arduino, принтеры)
     usermod -aG dialout "$TARGET_USER"
 }
 
@@ -198,14 +239,23 @@ do_robbo_junior() {
 
 do_freecad()  { dnf_install freecad  && menu_shortcut freecad.desktop org.freecad.FreeCAD.desktop; }
 do_kicad()    { dnf_install kicad    && menu_shortcut org.kicad.kicad.desktop kicad.desktop; }
-do_inkscape() {
-    dnf_install inkscape $DNF_PACKAGES_GCODETOOLS || return 1
-    tar -xzf "$FILES_DIR/$GCODETOOLS_ARCHIVE" -C /usr/share/inkscape/extensions --no-same-owner || return 1
-    chmod 644 /usr/share/inkscape/extensions/gcodetools*
-    menu_shortcut org.inkscape.Inkscape.desktop inkscape.desktop
-}
 do_gcompris() { dnf_install gcompris && menu_shortcut org.kde.gcompris.desktop; }
 do_arduino()  { dnf_install arduino  && menu_shortcut cc.arduino.arduinoide.desktop; }
+
+do_inkscape() {
+    dnf_install inkscape $DNF_PACKAGES_GCODETOOLS || return 1
+    # Ставим «Инструменты Gcode» туда же, где штатный Gcodetools в Inkscape 1.4
+    # (extensions/other/gcodetools); в сборке МОС штатного нет.
+    local ext=/usr/share/inkscape/extensions/other/gcodetools tmp
+    tmp="$(mktemp -d)"
+    unzip -q -o "$FILES_DIR/$GCODETOOLS_ROBBO_ZIP" -d "$tmp" || { rm -rf "$tmp"; return 1; }
+    rm -rf "$ext"
+    mkdir -p "$ext"
+    cp -f "$tmp"/*/gcodetools.py "$tmp"/*/*.inx "$ext/" || { rm -rf "$tmp"; return 1; }
+    rm -rf "$tmp"
+    chmod 644 "$ext"/*
+    menu_shortcut org.inkscape.Inkscape.desktop inkscape.desktop
+}
 
 do_rrr1() {   # Arduino IDE 1.0.5 + ArduBlock, Processing 3.5.4
     dnf_install $DNF_PACKAGES_JAVA || return 1
@@ -218,95 +268,117 @@ do_rrr1() {   # Arduino IDE 1.0.5 + ArduBlock, Processing 3.5.4
     cp -f "$FILES_DIR/$ARDUBLOCK_JAR" /opt/arduino-1.0.5/tools/ArduBlockTool/tool/
     chmod 644 /opt/arduino-1.0.5/tools/ArduBlockTool/tool/*.jar
 
-    write_desktop robbo-arduino-1.0.5.desktop "Arduino 1.0.5 + ArduBlock"         /opt/arduino-1.0.5/arduino /opt/arduino-1.0.5/lib/icons/256x256/apps/arduino.png
+    write_desktop robbo-arduino-1.0.5.desktop "Arduino 1.0.5 + ArduBlock" \
+        /opt/arduino-1.0.5/arduino /opt/arduino-1.0.5/lib/icons/256x256/apps/arduino.png
     write_desktop robbo-processing.desktop "Processing 3.5.4" \
         /opt/processing-3.5.4/processing /opt/processing-3.5.4/lib/icons/pde-256.png
     desktop_shortcut /usr/share/applications/robbo-arduino-1.0.5.desktop
     desktop_shortcut /usr/share/applications/robbo-processing.desktop
 }
 
-do_unity_hub() {
-    dnf_install $DNF_PACKAGES_APPIMAGE || return 1
-    mkdir -p /opt/unityhub
-    install -m 755 "$FILES_DIR/$UNITY_HUB_APPIMAGE" /opt/unityhub/UnityHub.AppImage
-    write_desktop robbo-unityhub.desktop "Unity Hub" "/opt/unityhub/UnityHub.AppImage --no-sandbox" \
-        applications-development "Development;"
-    desktop_shortcut /usr/share/applications/robbo-unityhub.desktop
-}
-
-do_repetierhost() {
+# Принтер Мини: Repetier-Host 2.3.2 + Slic3r 1.3.0, профили ROBBO 3D mini.
+# Всё, что в инструкции методотдела делается руками (путь к Slic3r в менеджере
+# слайсеров, загрузка config bundle), здесь уже прописано.
+do_mini() {
     dnf_install $DNF_PACKAGES_REPETIER || return 1
-    local rh=/opt/RepetierHost
+    local rh=/opt/RepetierHost h="$USER_HOME" workdir="$USER_HOME/.local/share/RepetierHost"
+
     rm -rf "$rh"
-    tar -xzf "$FILES_DIR/$REPETIERHOST_ARCHIVE" -C /opt || return 1
+    tar --warning=no-unknown-keyword -xzf "$FILES_DIR/$REPETIERHOST_ARCHIVE" -C /opt || return 1
+    find "$rh" -name '._*' -delete; find "$rh" -name '.DS_Store' -delete; rm -f "$rh"/mono_crash.*.json
     cp -f "$rh/plugins/CuraEngine/CuraEngine64" "$rh/plugins/CuraEngine/CuraEngine"
-    tar -xjf "$FILES_DIR/$SLIC3R_ARCHIVE" -C "$rh" || return 1
-    tar -xjf "$FILES_DIR/$PRUSASLICER_ARCHIVE" -C "$rh" || return 1
+    tar -xjf "$FILES_DIR/$SLIC3R_ARCHIVE" -C "$rh" || return 1      # -> /opt/RepetierHost/Slic3r/Slic3r
     printf '#!/bin/sh\ncd %s\nexec mono RepetierHost.exe -home %s "$@"\n' "$rh" "$rh" > "$rh/repetierHost"
     chown -R root:root "$rh"
     chmod -R a+rX "$rh"
-    chmod 755 "$rh/repetierHost" "$rh/plugins/CuraEngine/CuraEngine"
+    chmod 755 "$rh/repetierHost" "$rh/plugins/CuraEngine/CuraEngine" "$rh/Slic3r/Slic3r"
     ln -sf "$rh/repetierHost" /usr/bin/repetierHost
-    [ -f "$rh/RepetierHostMimeTypes.xml" ] && cp -f "$rh/RepetierHostMimeTypes.xml" /usr/share/mime/packages/ \
-        && update-mime-database /usr/share/mime >/dev/null 2>&1
+    if [ -f "$rh/RepetierHostMimeTypes.xml" ]; then
+        cp -f "$rh/RepetierHostMimeTypes.xml" /usr/share/mime/packages/
+        update-mime-database /usr/share/mime >/dev/null 2>&1
+    fi
     write_desktop repetier-RepetierHost.desktop "Repetier-Host" "$rh/repetierHost" \
         "$rh/repetier-logo.png" "Graphics;3DGraphics;"
-    desktop_shortcut /usr/share/applications/repetier-RepetierHost.desktop
-}
+    desktop_shortcut /usr/share/applications/repetier-RepetierHost.desktop || return 1
 
-do_printer_settings() {   # профили Robbo 3D mini / Protos для пользователя
-    local h="$USER_HOME" workdir="$USER_HOME/.local/share/RepetierHost" f
-    rm -rf "$h/.mono" "$h/.Slic3r" "$h/.Slic3rPE" "$workdir"
-    for f in "$REPETIERHOST_DOTFILES_SLIC3RPE" "$REPETIERHOST_DOTFILES_SLIC3R" "$REPETIERHOST_DOTFILES_MONO"; do
-        tar -xzf "$FILES_DIR/$f" -C "$h" || return 1
-    done
+    # Настройки пользователя: Repetier-Host (принтер Мини, путь к Slic3r) и Slic3r
+    rm -rf "$h/.mono/registry/CurrentUser/software/repetier" "$workdir"
+    tar -xzf "$FILES_DIR/$REPETIERHOST_DOTFILES_MONO" -C "$h" || return 1
+    tar -xzf "$FILES_DIR/$REPETIERHOST_DOTFILES_SLIC3R" -C "$h" || return 1
+    copy_presets "$FILES_DIR/$SLIC3R_MINI_PROFILES" "$h/.Slic3r"
     mkdir -p "$workdir"
     tar -xzf "$FILES_DIR/$SLIC3R_LOCAL_ARCHIVE" -C "$workdir" || return 1
-    cp -rf "$FILES_DIR/$PRUSASLICER_CONFIG_BUNDLE_DIR" "$FILES_DIR/$SLIC3R_CONFIG_BUNDLE_DIR" "$h/"
-    tar -xzf "$FILES_DIR/$PRINTER_SETTINGS_ARCHIVE" -C "$USER_DESKTOP" || return 1
 
-    # В архивах настроек зашито имя пользователя robboclub и рабочий каталог /home/test
-    grep -rlZ -e robboclub -e /home/test "$h/.mono" "$h/.Slic3r" "$h/.Slic3rPE" 2>/dev/null \
+    # В архивах настроек зашиты пользователь robboclub и каталог /home/test
+    grep -rlZ -e robboclub -e /home/test "$h/.mono" "$h/.Slic3r" 2>/dev/null \
         | xargs -0 -r sed -i -e "s|/home/robboclub|$h|g" -e "s|/home/test|$h|g" -e "s|robboclub|$TARGET_USER|g"
     local reg="$h/.mono/registry/CurrentUser/software/repetier/values.xml"
-    [ -f "$reg" ] && xmlstarlet ed --inplace -u "/values/value[@name='workdir']" -v "$workdir" "$reg"
+    if [ -f "$reg" ]; then
+        xmlstarlet ed --inplace \
+            -u "/values/value[@name='workdir']" -v "$workdir" \
+            -u "/values/value[@name='currentPrinter']" -v "robbo_mini" "$reg"
+    fi
+    chown -R "$TARGET_USER:$USER_GROUP" "$h/.mono" "$h/.Slic3r" "$h/.local"
+    printer_settings_folder
+}
 
-    chown -R "$TARGET_USER:$USER_GROUP" "$h/.mono" "$h/.Slic3r" "$h/.Slic3rPE" "$h/.local" \
-        "$h/$PRUSASLICER_CONFIG_BUNDLE_DIR" "$h/$SLIC3R_CONFIG_BUNDLE_DIR" "$USER_DESKTOP/Printer Settings"
+# Принтер Q-Fab: PrusaSlicer из Flathub + профили ROBBO Q-Fab
+do_qfab() {
+    dnf_install flatpak || return 1
+    flatpak remote-add --system --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo || return 1
+    flatpak install --system -y --noninteractive flathub "$PRUSASLICER_FLATPAK" || return 1
+    flatpak info --system "$PRUSASLICER_FLATPAK" | grep -iE '^\s*(version|версия)' || true
+
+    # Пресеты — в папку настроек Flatpak-версии, вместо «Файл -> Импорт»
+    local cfg="$USER_HOME/.var/app/$PRUSASLICER_FLATPAK/config/PrusaSlicer"
+    copy_presets "$FILES_DIR/$PRUSASLICER_QFAB_PROFILES" "$cfg"
+    chown -R "$TARGET_USER:$USER_GROUP" "$USER_HOME/.var"
+    menu_shortcut "$PRUSASLICER_FLATPAK.desktop" || return 1
+    printer_settings_folder
 }
 
 # ---------------------------------------------------------------------------
 # Порядок установки
 # ---------------------------------------------------------------------------
-step "Проверка репозиториев МОС"          do_repo_check
+OK_LIST=()
+FAIL_LIST=()
+
+run_step() {   # run_step "Название" функция
+    local title="$1"; shift
+    echo
+    echo "=================================================================="
+    echo ">>> $title"
+    echo "=================================================================="
+    if "$@"; then
+        OK_LIST+=("$title")
+        echo "<<< $title — готово"
+    else
+        FAIL_LIST+=("$title")
+        echo "<<< $title — ОШИБКА (подробности выше)"
+    fi
+}
+
+run_step "Проверка репозиториев МОС" do_repo_check
 if [ ${#FAIL_LIST[@]} -gt 0 ]; then
     echo "Нет доступа к репозиториям МОС. Проверьте интернет и запустите скрипт ещё раз."
     exit 1
 fi
-step "Базовые пакеты и доступ к портам"   do_base
-step "Robbo Scratch"                      do_robbo_scratch
-step "Robbo Junior"                       do_robbo_junior
-step "Arduino IDE 1.8.19"                 do_arduino
-step "Arduino 1.0.5 + ArduBlock, Processing" do_rrr1
-step "FreeCAD"                            do_freecad
-step "KiCad"                              do_kicad
-step "Inkscape (с Gcodetools)"            do_inkscape
-step "GCompris"                           do_gcompris
-step "Unity Hub"                          do_unity_hub
-step "Repetier-Host"                      do_repetierhost
-step "Настройки принтеров Robbo 3D mini и Protos" do_printer_settings
+for s in "${STEPS[@]}"; do
+    IFS='|' read -r key title func _ <<<"$s"
+    selected "$key" && run_step "$title" "$func"
+done
 
 update-desktop-database -q /usr/share/applications 2>/dev/null || true
 
 echo
 echo "=================================================================="
 echo "ИТОГ ($(date '+%d.%m.%Y %H:%M'))"
-for s in "${OK_LIST[@]}";   do echo "  [ OK ]   $s"; done
+for s in "${OK_LIST[@]}"; do echo "  [ OK ]   $s"; done
 for s in "${FAIL_LIST[@]+"${FAIL_LIST[@]}"}"; do echo "  [ОШИБКА] $s"; done
 echo "Журнал: $LOG_FILE"
 if [ ${#FAIL_LIST[@]} -eq 0 ]; then
-    echo "Всё установлено. Перезайдите в систему (или перезагрузите компьютер),"
-    echo "чтобы заработал доступ к роботам и Arduino по USB."
+    echo "Всё установлено. Перезагрузите компьютер — после этого заработает"
+    echo "подключение роботов, Arduino и принтеров по USB."
     exit 0
 else
     echo "Часть программ не установилась. Запустите скрипт ещё раз; если ошибка"

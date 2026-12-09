@@ -33,19 +33,21 @@ $C = @{
     FreeCAD        = 'FreeCAD_1.1.4-Windows-x86_64-py311-installer.exe'
     KiCad          = 'kicad-10.0.8-x86_64.exe'
     Inkscape       = 'inkscape-1.4.4-x64.msi'
-    Gcodetools     = 'gcodetools-inkscape1'                # папка с gcodetools.py и *.inx
+    GcodetoolsRobbo = 'gcodetools_robbo_inkscape_1-3.zip'  # «Инструменты Gcode» для лазера Q-Fab
     GCompris       = 'gcompris-qt-26.2-win64-gcc.exe'
-    UnityHub       = 'UnityHubSetup.exe'
     VSCode         = 'VSCodeSetup-x64.exe'
-    RepetierHost   = 'setupRepetierHost_2_3_2.exe'
-    Slic3rSettings = 'Slic3r'                              # профили Robbo 3D mini
-    Slic3rPESettings = 'Slic3rPE'                          # профили Protos
+    PrusaSlicerZip = 'PrusaSlicer-2.9.6.zip'               # Q-Fab, переносная версия
+    QFabProfiles   = 'prusaslicer-qfab'                    # пресеты PrusaSlicer для Q-Fab
+    RepetierHost   = 'setupRepetierHost_2_1_6.exe'         # Мини; 2.3.2 официально больше не раздаётся
+    Slic3rSettings = 'Slic3r'                              # slic3r.ini для Slic3r из Repetier-Host
+    MiniProfiles   = 'slic3r-mini'                         # пресеты Slic3r для Мини
     PrinterSettings = 'Printer Settings'                   # модели и скриншоты настроек
 }
 
 function Test-Bundle {
     $missing = 0
-    foreach ($k in $C.Keys | Sort-Object) {
+    $keys = foreach ($k in $Steps.Keys) { if (-not $Only -or $Only -contains $k) { $Steps[$k].Need } }
+    foreach ($k in $keys | Sort-Object -Unique) {
         $p = Join-Path $Files $C[$k]
         if (Test-Path -LiteralPath $p) { Write-Host "  есть:  $($C[$k])" }
         else { Write-Host "  НЕТ:   $($C[$k])" -ForegroundColor Red; $missing++ }
@@ -56,6 +58,76 @@ function Test-Bundle {
     }
     Write-Host 'Дистрибутив полный.'
     return $true
+}
+
+# --- Шаги установки ---------------------------------------------------------
+$Steps = [ordered]@{
+    RobboScratch = @{ Need = @('RobboScratch'); Title = 'Robbo Scratch (с драйверами)'; Do = {
+        Run-ClosingZadig (F $C.RobboScratch) @('/S') } }
+
+    RobboJunior = @{ Need = @('RobboJunior'); Title = 'Robbo Junior'; Do = {
+        Run (F $C.RobboJunior) @('/S') } }
+
+    Arduino = @{ Need = @('Arduino','ArduinoCerts'); Title = 'Arduino IDE 1.8.19'; Do = {
+        # Доверяем издателям драйверов, иначе Windows спрашивает про каждый драйвер
+        Get-ChildItem (F $C.ArduinoCerts) -Filter *.cer | ForEach-Object {
+            & certutil.exe -f -addstore TrustedPublisher $_.FullName | Out-Null }
+        Run (F $C.Arduino) @('/S') } }
+
+    Arduino105 = @{ Need = @('Arduino105Dir','ArduBlockJar'); Title = 'Arduino IDE 1.0.5 + ArduBlock'; Do = {
+        $d = Join-Path $Dest $C.Arduino105Dir
+        Copy-Folder (F $C.Arduino105Dir) $d
+        $tool = Join-Path $d 'tools\ArduBlockTool\tool'
+        New-Item -ItemType Directory -Force -Path $tool | Out-Null
+        Copy-Item (F $C.ArduBlockJar) (Join-Path $tool 'ardublock-all.jar') -Force
+        Shortcut 'Arduino 1.0.5 + ArduBlock' (Join-Path $d 'arduino.exe') } }
+
+    Processing = @{ Need = @('ProcessingDir'); Title = 'Processing 3.5.4'; Do = {
+        $d = Join-Path $Dest $C.ProcessingDir
+        Copy-Folder (F $C.ProcessingDir) $d
+        Shortcut 'Processing 3.5.4' (Join-Path $d 'processing.exe') } }
+
+    FreeCAD = @{ Need = @('FreeCAD'); Title = 'FreeCAD 1.1.4'; Do = {
+        Run (F $C.FreeCAD) @('/S', '/AllUsers') } }
+
+    KiCad = @{ Need = @('KiCad'); Title = 'KiCad 10'; Do = {
+        Run (F $C.KiCad) @('/S', '/allusers') } }
+
+    Inkscape = @{ Need = @('Inkscape','GcodetoolsRobbo'); Title = 'Inkscape 1.4.4 + «Инструменты Gcode» (лазер Q-Fab)'; Do = {
+        Run 'msiexec.exe' @('/i', "`"$(F $C.Inkscape)`"", '/qn', '/norestart', 'ALLUSERS=1')
+        # Наше расширение встаёт на место штатного Gcodetools (те же id)
+        $ext = Join-Path $env:ProgramFiles 'Inkscape\share\inkscape\extensions\other\gcodetools'
+        if (-not (Test-Path $ext)) { throw "не найдена папка Gcodetools в Inkscape: $ext" }
+        $tmp = Join-Path $env:TEMP 'robbo-gcodetools'
+        if (Test-Path $tmp) { Remove-Item $tmp -Recurse -Force }
+        Expand-Archive -LiteralPath (F $C.GcodetoolsRobbo) -DestinationPath $tmp
+        Get-ChildItem $ext -File | Remove-Item -Force
+        Get-ChildItem $tmp -Recurse -File -Include 'gcodetools.py', '*.inx' | Copy-Item -Destination $ext -Force
+        Remove-Item $tmp -Recurse -Force } }
+
+    GCompris = @{ Need = @('GCompris'); Title = 'GCompris 26.2'; Do = {
+        Run (F $C.GCompris) @('/S') } }
+
+    VSCode = @{ Need = @('VSCode'); Title = 'Visual Studio Code'; Do = {
+        Run (F $C.VSCode) @('/VERYSILENT', '/NORESTART', '/SUPPRESSMSGBOXES', '/MERGETASKS=!runcode,desktopicon,addtopath') } }
+
+    Mini = @{ Need = @('RepetierHost','Slic3rSettings','MiniProfiles','PrinterSettings'); Title = 'Repetier-Host + Slic3r для принтера Мини'; Do = {
+        Run (F $C.RepetierHost) @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/SP-', '/LANG=russian')
+        $slic3r = Join-Path ([Environment]::GetFolderPath('ApplicationData')) 'Slic3r'
+        New-Item -ItemType Directory -Force -Path $slic3r | Out-Null
+        Copy-Item (Join-Path (F $C.Slic3rSettings) '*') $slic3r -Recurse -Force
+        Copy-Presets (F $C.MiniProfiles) $slic3r
+        Copy-Folder (F $C.PrinterSettings) (Join-Path $PublicDesktop 'Printer Settings') } }
+
+    QFab = @{ Need = @('PrusaSlicerZip','QFabProfiles','PrinterSettings'); Title = 'PrusaSlicer 2.9.6 для принтера Q-Fab'; Do = {
+        $d = Join-Path $Dest 'PrusaSlicer-2.9.6'
+        if (Test-Path $d) { Remove-Item $d -Recurse -Force }
+        Expand-Archive -LiteralPath (F $C.PrusaSlicerZip) -DestinationPath $Dest -Force
+        if (-not (Test-Path (Join-Path $d 'prusa-slicer.exe'))) { throw "нет prusa-slicer.exe в $d" }
+        Shortcut 'PrusaSlicer 2.9.6' (Join-Path $d 'prusa-slicer.exe')
+        # Пресеты Q-Fab сразу в настройки, вместо «Файл -> Импорт»
+        Copy-Presets (F $C.QFabProfiles) (Join-Path ([Environment]::GetFolderPath('ApplicationData')) 'PrusaSlicer')
+        Copy-Folder (F $C.PrinterSettings) (Join-Path $PublicDesktop 'Printer Settings') } }
 }
 
 if ($Check) { if (Test-Bundle) { exit 0 } else { exit 1 } }
@@ -112,65 +184,19 @@ function Shortcut([string]$name, [string]$target, [string]$icon = $target, [stri
     }
 }
 
+function Copy-Presets([string]$src, [string]$dst) {
+    foreach ($t in 'print', 'filament', 'printer') {
+        $from = Join-Path $src $t
+        if (-not (Test-Path $from)) { continue }
+        $to = Join-Path $dst $t
+        New-Item -ItemType Directory -Force -Path $to | Out-Null
+        Copy-Item (Join-Path $from '*.ini') $to -Force
+    }
+}
+
 function Copy-Folder([string]$src, [string]$dst) {
     if (Test-Path -LiteralPath $dst) { Remove-Item -LiteralPath $dst -Recurse -Force }
     Copy-Item -LiteralPath $src -Destination $dst -Recurse -Force
-}
-
-# --- Шаги установки ---------------------------------------------------------
-$Steps = [ordered]@{
-    RobboScratch = @{ Title = 'Robbo Scratch (с драйверами)'; Do = {
-        Run-ClosingZadig (F $C.RobboScratch) @('/S') } }
-
-    RobboJunior = @{ Title = 'Robbo Junior'; Do = {
-        Run (F $C.RobboJunior) @('/S') } }
-
-    Arduino = @{ Title = 'Arduino IDE 1.8.19'; Do = {
-        # Доверяем издателям драйверов, иначе Windows спрашивает про каждый драйвер
-        Get-ChildItem (F $C.ArduinoCerts) -Filter *.cer | ForEach-Object {
-            & certutil.exe -f -addstore TrustedPublisher $_.FullName | Out-Null }
-        Run (F $C.Arduino) @('/S') } }
-
-    Arduino105 = @{ Title = 'Arduino IDE 1.0.5 + ArduBlock'; Do = {
-        $d = Join-Path $Dest $C.Arduino105Dir
-        Copy-Folder (F $C.Arduino105Dir) $d
-        $tool = Join-Path $d 'tools\ArduBlockTool\tool'
-        New-Item -ItemType Directory -Force -Path $tool | Out-Null
-        Copy-Item (F $C.ArduBlockJar) (Join-Path $tool 'ardublock-all.jar') -Force
-        Shortcut 'Arduino 1.0.5 + ArduBlock' (Join-Path $d 'arduino.exe') } }
-
-    Processing = @{ Title = 'Processing 3.5.4'; Do = {
-        $d = Join-Path $Dest $C.ProcessingDir
-        Copy-Folder (F $C.ProcessingDir) $d
-        Shortcut 'Processing 3.5.4' (Join-Path $d 'processing.exe') } }
-
-    FreeCAD = @{ Title = 'FreeCAD 1.1.4'; Do = {
-        Run (F $C.FreeCAD) @('/S', '/AllUsers') } }
-
-    KiCad = @{ Title = 'KiCad 10'; Do = {
-        Run (F $C.KiCad) @('/S', '/allusers') } }
-
-    Inkscape = @{ Title = 'Inkscape 1.4.4 + Gcodetools'; Do = {
-        Run 'msiexec.exe' @('/i', "`"$(F $C.Inkscape)`"", '/qn', '/norestart', 'ALLUSERS=1')
-        $ext = Join-Path $env:ProgramFiles 'Inkscape\share\inkscape\extensions'
-        if (-not (Test-Path $ext)) { throw "не найдена папка расширений Inkscape: $ext" }
-        Copy-Item (Join-Path (F $C.Gcodetools) '*') $ext -Force } }
-
-    GCompris = @{ Title = 'GCompris 26.2'; Do = {
-        Run (F $C.GCompris) @('/S') } }
-
-    UnityHub = @{ Title = 'Unity Hub'; Do = {
-        Run (F $C.UnityHub) @('/S') } }
-
-    VSCode = @{ Title = 'Visual Studio Code'; Do = {
-        Run (F $C.VSCode) @('/VERYSILENT', '/NORESTART', '/SUPPRESSMSGBOXES', '/MERGETASKS=!runcode,desktopicon,addtopath') } }
-
-    RepetierHost = @{ Title = 'Repetier-Host + настройки Robbo 3D mini'; Do = {
-        Run (F $C.RepetierHost) @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/SP-', '/LANG=russian')
-        $appdata = [Environment]::GetFolderPath('ApplicationData')
-        Copy-Folder (F $C.Slic3rSettings)   (Join-Path $appdata 'Slic3r')
-        Copy-Folder (F $C.Slic3rPESettings) (Join-Path $appdata 'Slic3rPE')
-        Copy-Folder (F $C.PrinterSettings)  (Join-Path $PublicDesktop 'Printer Settings') } }
 }
 
 $ok = @(); $fail = @()

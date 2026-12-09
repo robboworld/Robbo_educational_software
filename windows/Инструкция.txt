@@ -1,12 +1,13 @@
 ﻿УСТАНОВКА УЧЕБНОГО ПО ROBBO НА WINDOWS 10/11 (64-бит)
 Версия установщика: 09.12.2026
 
-Что будет установлено (12 программ):
-  Robbo Scratch 3.138.3 (с драйверами роботов), Robbo Junior 1.0.0,
-  Arduino IDE 1.8.19, Arduino IDE 1.0.5 + ArduBlock, Processing 3.5.4,
-  FreeCAD 1.1.4, KiCad 10, Inkscape 1.4.4 + Gcodetools, GCompris 26.2,
-  Unity Hub, Visual Studio Code, Repetier-Host 2.3.2 с настройками
-  принтеров Robbo 3D mini и Protos.
+Что будет установлено:
+  - Robbo Scratch 3.138.3 (с драйверами роботов), Robbo Junior 1.0.0
+  - Arduino IDE 1.8.19, Arduino IDE 1.0.5 + ArduBlock, Processing 3.5.4
+  - FreeCAD 1.1.4, KiCad 10, GCompris 26.2, Visual Studio Code
+  - Inkscape 1.4.4 + «Инструменты Gcode» — подготовка G-кода для лазера Q-Fab
+  - Repetier-Host со встроенным Slic3r и профилем принтера Мини
+  - PrusaSlicer 2.9.6 с профилями принтера Q-Fab
 
 Что нужно:
   - Windows 10 или 11, 64-бит, учётная запись администратора.
@@ -29,10 +30,15 @@
   - если ошибка повторяется, пришлите файл install.log из папки
     ROBBO_Windows в отдел ПО ROBBO.
 
+Принтеры уже настроены:
+  - Мини: профиль «Robbo 3d MINI» загружен в Slic3r из Repetier-Host.
+  - Q-Fab: в PrusaSlicer загружены профили ROBBO_QFab. Выберите их в
+    списках справа.
+  Если профили не появились, загрузите их вручную из папки «Printer Settings»
+  на рабочем столе: в Slic3r — File -> Load Config Bundle, в PrusaSlicer —
+  Файл -> Импорт -> Импортировать пакет конфигураций.
+
 Драйвер донгла квадрокоптера (Crazyradio) ставится отдельно, когда донгл
 есть под рукой: меню Пуск -> Robbo -> «Установить драйвер Crazyradio».
-
-После установки на рабочем столе появятся ярлыки программ и папка
-«Printer Settings» с моделями и скриншотами настроек принтера Robbo 3D mini.
 
 Поддержка: http://robbo.ru/support/

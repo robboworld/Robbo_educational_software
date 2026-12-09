@@ -8,8 +8,9 @@
 
 | Путь | Назначение |
 |------|------------|
-| `mos12/` | **МОС 12** (ROSA 2021.1, dnf): `install.sh`, список компонентов `components.conf`, инструкция для установщика |
-| `windows/` | **Windows 10/11 x64**: `Установить.cmd` → `install.ps1` (тихая установка, отчёт, журнал), инструкция |
+| `mos12/` | **МОС 12** (ROSA 2021.1, dnf): `install.sh` (`--list`, `--only`, `--check`), список компонентов `components.conf`, `install-mini.sh` — только принтер Мини, инструкции |
+| `windows/` | **Windows 10/11 x64**: `Установить.cmd` → `install.ps1` (`-Only`, `-Check`), «Установить Мини.cmd» — только принтер Мини, инструкции |
+| `BACKLOG.md` | Что не проверено и что доработать |
 | `install_robboscratch3_and_educational_software.sh`, `install_repetierhost_for_robbo3dmini.sh`, `components.sh` | Linux Mint / Ubuntu (apt) |
 | `install.au3` | Старый установщик Windows на AutoIt (2020), заменён `windows/` |
 
@@ -24,11 +25,16 @@
   сверены с метаданными `repo.os.mos.ru` (rosa2021.1 + mos2021.1).
 - Из репозитория МОС: FreeCAD, KiCad, Inkscape, GCompris, Arduino IDE 1.8.19, Mono +
   `mono-winforms` (без WinForms Repetier-Host не запускается), Java 8 (для Arduino 1.0.5).
-- Из архива: Arduino 1.0.5 + ArduBlock и Processing 3.5.4 (`RRR1.tar.gz`), Unity Hub
-  (AppImage), Repetier-Host со Slic3r/PrusaSlicer и профилями Robbo 3D mini / Protos.
-- Gcodetools в Inkscape 1.3+ не входит — ставится из
-  [inkscape/extras/extensions-gcodetools](https://gitlab.com/inkscape/extras/extensions-gcodetools)
-  (`gcodetools-inkscape1.tar.gz`), нужен `python3-numpy`.
+- Из архива: Arduino 1.0.5 + ArduBlock и Processing 3.5.4 (`RRR1.tar.gz`).
+- Принтер Мини: Repetier-Host 2.3.2 + Slic3r 1.3.0; путь к Slic3r и принтер прописаны в
+  настройках Repetier-Host, пресеты из `ROBBO_3D-PRINTER_MINI_Slic3r_config_bundle.ini`
+  разложены в `~/.Slic3r`.
+- Принтер Q-Fab: PrusaSlicer из Flathub, пресеты из `PrusaSlicer_QFab_config_bundle.ini`
+  — в `~/.var/app/com.prusa3d.PrusaSlicer/config/PrusaSlicer`.
+- Лазер Q-Fab: «Инструменты Gcode» (доработанный ROBBO Gcodetools) в
+  `/usr/share/inkscape/extensions/other/gcodetools` — штатный Inkscape из репозитория МОС,
+  без Flatpak. Нужен `python3-numpy`.
+- Unity Hub и App Inventor убраны (методотдел: не нужны).
 
 ### Windows
 
@@ -38,6 +44,10 @@
   `install.ps1` закрывает его сам. После исправления в NSIS обход можно убрать.
 - Перед Arduino IDE в «Доверенные издатели» добавляются сертификаты Arduino/Adafruit,
   чтобы драйверы ставились без вопросов.
+- PrusaSlicer 2.9.6 — переносная версия (zip) в `C:\Program Files\Robbo`, пресеты Q-Fab —
+  в `%APPDATA%\PrusaSlicer`; «Инструменты Gcode» заменяют файлы
+  `Inkscape\share\inkscape\extensions\other\gcodetools`.
+- Repetier-Host: 2.3.2 официально больше не раздаётся, в комплекте подписанный 2.1.6.
 
 ## Linux Mint / Ubuntu (apt)
 
