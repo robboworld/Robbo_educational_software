@@ -6,13 +6,40 @@
 
 ## Состав репозитория
 
-| Файл | Назначение |
+| Путь | Назначение |
 |------|------------|
-| `1.sh` | Linux: основной сценарий — `apt`, локальные `.deb` и архивы, PPA (FreeCAD, Inkscape), в конце вызывает `2.sh`. |
-| `2.sh` | Linux: RepetierHost, Mono, Slic3r/PrusaSlicer, профили и ярлыки под **Robbo 3D mini**. |
-| `install.au3` | Windows: графический установщик (AutoIt), выбор набора программ и каталога установки. |
+| `mos12/` | **МОС 12** (ROSA 2021.1, dnf): `install.sh`, список компонентов `components.conf`, инструкция для установщика |
+| `windows/` | **Windows 10/11 x64**: `Установить.cmd` → `install.ps1` (тихая установка, отчёт, журнал), инструкция |
+| `install_robboscratch3_and_educational_software.sh`, `install_repetierhost_for_robbo3dmini.sh`, `components.sh` | Linux Mint / Ubuntu (apt) |
+| `install.au3` | Старый установщик Windows на AutoIt (2020), заменён `windows/` |
 
-## Linux
+Дистрибутивы (большие файлы) в репозиторий не входят. Скрипт лежит в корне
+дистрибутива, файлы программ — в подкаталоге `files/`; состав для Windows задан в
+начале `install.ps1`, для МОС — в `components.conf`. Проверить комплект без установки:
+`bash install.sh --check` (МОС) и `install.ps1 -Check` (Windows).
+
+### МОС 12
+
+- Наше ПО — локальные rpm: Robbo Scratch (alpha), Robbo Junior (alpha). Их зависимости
+  сверены с метаданными `repo.os.mos.ru` (rosa2021.1 + mos2021.1).
+- Из репозитория МОС: FreeCAD, KiCad, Inkscape, GCompris, Arduino IDE 1.8.19, Mono +
+  `mono-winforms` (без WinForms Repetier-Host не запускается), Java 8 (для Arduino 1.0.5).
+- Из архива: Arduino 1.0.5 + ArduBlock и Processing 3.5.4 (`RRR1.tar.gz`), Unity Hub
+  (AppImage), Repetier-Host со Slic3r/PrusaSlicer и профилями Robbo 3D mini / Protos.
+- Gcodetools в Inkscape 1.3+ не входит — ставится из
+  [inkscape/extras/extensions-gcodetools](https://gitlab.com/inkscape/extras/extensions-gcodetools)
+  (`gcodetools-inkscape1.tar.gz`), нужен `python3-numpy`.
+
+### Windows
+
+- Все установщики — официальные, запускаются в тихом режиме; переносные программы —
+  в `C:\Program Files\Robbo`, ярлыки — на общий рабочий стол и в Пуск → Robbo.
+- Установщик Robbo Scratch в тихом режиме открывает Zadig (драйвер Crazyradio);
+  `install.ps1` закрывает его сам. После исправления в NSIS обход можно убрать.
+- Перед Arduino IDE в «Доверенные издатели» добавляются сертификаты Arduino/Adafruit,
+  чтобы драйверы ставились без вопросов.
+
+## Linux Mint / Ubuntu (apt)
 
 ### Требования
 
