@@ -26,7 +26,7 @@ $CommonPrograms = Join-Path ([Environment]::GetFolderPath('CommonPrograms')) 'Ro
 # --- Состав дистрибутива (меняйте имена файлов здесь) -----------------------
 $C = @{
     RobboScratch   = 'robboScratch-3.138.3-alpha-x64.exe'
-    RobboJunior    = 'robboJunior-1.0.0-alpha.3-x64.exe'
+    RobboJunior    = 'robboJunior-1.0.0-alpha.4-x64.exe'
     Arduino        = 'arduino-1.8.19-windows.exe'
     ArduinoCerts   = 'arduino-driver-certs'                # издатели драйверов Arduino/Adafruit
     Arduino105Dir  = 'arduino-1.0.5-r2'
